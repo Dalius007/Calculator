@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="lt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gaminančio vartotojo planų skaičiuoklė</title>
+  <style>
+    :root { font-family: Arial, sans-serif; color-scheme: light; }
+    body { margin: 0; background: #f4f6f8; color: #1f2937; }
+    .wrap { max-width: 980px; margin: 24px auto; padding: 0 16px 40px; }
+    h1 { margin-bottom: 8px; }
+    .card { background: #fff; border-radius: 12px; padding: 16px; margin-top: 16px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+    .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit,minmax(220px,1fr)); }
+    label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+    input { border: 1px solid #d1d5db; border-radius: 8px; padding: 10px; font-size: 15px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    th, td { padding: 10px; border-bottom: 1px solid #e5e7eb; text-align: left; }
+    th { background: #f8fafc; }
+    .small { font-size: 13px; color: #4b5563; }
+    .highlight { font-weight: 700; color: #0f766e; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Planų skirtumų skaičiuoklė (žemoji įtampa)</h1>
+    <p class="small">Įveskite kW, suvartojimą ir pagaminimą. Skaičiuoklė apskaičiuoja 4 atsiskaitymo būdus ir jų skirtumus.</p>
+
+    <section class="card">
+      <div class="grid">
+        <label>
+          Elektrinės galia (kW)
+          <input id="kw" type="number" min="0" step="0.01" value="10" />
+        </label>
+        <label>
+          Sunaudota energija (kWh)
+          <input id="consumption" type="number" min="0" step="0.01" value="500" />
+        </label>
+        <label>
+          Pagaminta energija (kWh)
+          <input id="production" type="number" min="0" step="0.01" value="650" />
+        </label>
+        <label>
+          Persiuntimo tarifas (Eur/kWh) – 4 planui
+          <input id="transferTariff" type="number" min="0" step="0.0001" value="0.05" />
+        </label>
+      </div>
+      <p class="small" id="balance"></p>
+    </section>
+
+    <section class="card">
+      <h2>Rezultatai (žemoji įtampa)</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Planas</th>
+            <th>Formulė</th>
+            <th>Rezultatas</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>1) Už atgautą energijos kiekį</td>
+            <td>Atgauta kWh × 0.0726</td>
+            <td id="plan1"></td>
+          </tr>
+          <tr>
+            <td>2) Už leistiną generuoti galią</td>
+            <td>kW × 5.0336</td>
+            <td id="plan2"></td>
+          </tr>
+          <tr>
+            <td>3) Kilovatvalandėmis pagal procentus</td>
+            <td>Operatoriui 37% nuo patiektos kWh, lieka 63%</td>
+            <td id="plan3"></td>
+          </tr>
+          <tr>
+            <td>4) Pagal persiuntimo paslaugos tarifą</td>
+            <td>Atgauta kWh × įvestas persiuntimo tarifas</td>
+            <td id="plan4"></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>Skirtumai tarp planų (EUR)</h2>
+      <p id="bestPlan" class="highlight"></p>
+      <table>
+        <thead>
+          <tr>
+            <th>Palyginimas</th>
+            <th>Skirtumas</th>
+          </tr>
+        </thead>
+        <tbody id="diffTable"></tbody>
+      </table>
+      <p class="small">Pastaba: 3 planas iš prigimties yra kWh atidavimo modelis, todėl EUR palyginimui naudojama trūkstamos energijos išraiška: max(Suvartojimas − 63%×Pagaminimas, 0) × persiuntimo tarifas.</p>
+    </section>
+  </div>
+
+  <script>
+    const LOW_VOLTAGE = {
+      plan1EurPerKwh: 0.0726,
+      plan2EurPerKwMonth: 5.0336,
+      plan3OperatorShare: 0.37,
+    };
+
+    const ids = {
+      kw: document.getElementById('kw'),
+      consumption: document.getElementById('consumption'),
+      production: document.getElementById('production'),
+      transferTariff: document.getElementById('transferTariff'),
+      plan1: document.getElementById('plan1'),
+      plan2: document.getElementById('plan2'),
+      plan3: document.getElementById('plan3'),
+      plan4: document.getElementById('plan4'),
+      diffTable: document.getElementById('diffTable'),
+      bestPlan: document.getElementById('bestPlan'),
+      balance: document.getElementById('balance'),
+    };
+
+    const eur = (v) => `${v.toFixed(2)} €`;
+    const kwh = (v) => `${v.toFixed(2)} kWh`;
+
+    function toNum(el) {
+      const v = Number(el.value);
+      return Number.isFinite(v) ? Math.max(v, 0) : 0;
+    }
+
+    function render() {
+      const kw = toNum(ids.kw);
+      const consumption = toNum(ids.consumption);
+      const production = toNum(ids.production);
+      const transferTariff = toNum(ids.transferTariff);
+
+      const recovered = Math.min(consumption, production);
+      const surplus = Math.max(production - consumption, 0);
+      const deficit = Math.max(consumption - production, 0);
+
+      ids.balance.textContent = `Atgauta iš tinklo: ${kwh(recovered)} | Perteklius: ${kwh(surplus)} | Trūkumas: ${kwh(deficit)}`;
+
+      const plan1 = recovered * LOW_VOLTAGE.plan1EurPerKwh;
+      const plan2 = kw * LOW_VOLTAGE.plan2EurPerKwMonth;
+
+      const customerShare = 1 - LOW_VOLTAGE.plan3OperatorShare;
+      const keptByCustomer = production * customerShare;
+      const keptByOperator = production * LOW_VOLTAGE.plan3OperatorShare;
+      const missingAfterPercentPlan = Math.max(consumption - keptByCustomer, 0);
+      const plan3EurEquivalent = missingAfterPercentPlan * transferTariff;
+
+      const plan4 = recovered * transferTariff;
+
+      ids.plan1.textContent = eur(plan1);
+      ids.plan2.textContent = eur(plan2);
+      ids.plan3.textContent =
+        `Operatoriui: ${kwh(keptByOperator)}, vartotojui lieka: ${kwh(keptByCustomer)} (EUR ekvivalentas: ${eur(plan3EurEquivalent)})`;
+      ids.plan4.textContent = eur(plan4);
+
+      const plans = [
+        { name: '1 planas', value: plan1 },
+        { name: '2 planas', value: plan2 },
+        { name: '3 planas (EUR ekv.)', value: plan3EurEquivalent },
+        { name: '4 planas', value: plan4 },
+      ];
+
+      const best = plans.reduce((a, b) => (a.value <= b.value ? a : b));
+      ids.bestPlan.textContent = `Mažiausia suma: ${best.name} (${eur(best.value)}).`;
+
+      ids.diffTable.innerHTML = '';
+      for (let i = 0; i < plans.length; i++) {
+        for (let j = i + 1; j < plans.length; j++) {
+          const row = document.createElement('tr');
+          const diff = Math.abs(plans[i].value - plans[j].value);
+          row.innerHTML = `<td>${plans[i].name} vs ${plans[j].name}</td><td>${eur(diff)}</td>`;
+          ids.diffTable.appendChild(row);
+        }
+      }
+    }
+
+    Object.values(ids)
+      .filter((el) => el instanceof HTMLInputElement)
+      .forEach((el) => el.addEventListener('input', render));
+
+    render();
+  </script>
+</body>
+</html>
